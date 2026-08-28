@@ -126,5 +126,28 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<Invoice>().HasIndex(i => i.InvoiceNumber).IsUnique();
         builder.Entity<Account>().HasIndex(a => a.Code).IsUnique();
         builder.Entity<Employee>().HasIndex(e => e.EmployeeCode).IsUnique();
+
+
+        // Postgres requires DateTime values tagged as UTC for 'timestamp with time zone' columns.
+        // This converter automatically stamps every DateTime property as UTC on save/read,
+        // so individual controllers don't need to do it manually.
+        var utcConverter = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
+            v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+            v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+        var nullableUtcConverter = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?>(
+            v => v.HasValue ? (v.Value.Kind == DateTimeKind.Utc ? v.Value : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc)) : v,
+            v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+
+        foreach (var entityType in builder.Model.GetEntityTypes())
+        {
+            foreach (var property in entityType.GetProperties())
+            {
+                if (property.ClrType == typeof(DateTime))
+                    property.SetValueConverter(utcConverter);
+                else if (property.ClrType == typeof(DateTime?))
+                    property.SetValueConverter(nullableUtcConverter);
+            }
+        }
     }
 }
