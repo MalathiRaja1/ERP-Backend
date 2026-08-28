@@ -15,7 +15,7 @@ public class AttendanceController : ControllerBase
     private readonly ApplicationDbContext _db;
     public AttendanceController(ApplicationDbContext db) => _db = db;
 
-    private static DateTime DateOnly(DateTime dt) => dt.Date;
+    private static DateTime DateOnly(DateTime dt) => DateTime.SpecifyKind(dt.Date, DateTimeKind.Utc);
 
     // GET /api/attendance?date=2026-08-10&employeeId=&departmentId=
     [HttpGet]
