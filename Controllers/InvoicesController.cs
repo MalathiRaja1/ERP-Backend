@@ -1,0 +1,160 @@
+using ERP.Api.Data;
+using ERP.Api.DTOs.Sales;
+using ERP.Api.Entities;
+using ERP.Api.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace ERP.Api.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+public class InvoicesController : ControllerBase
+{
+    private readonly ApplicationDbContext _db;
+    private readonly ILedgerService _ledger;
+    public InvoicesController(ApplicationDbContext db, ILedgerService ledger)
+    {
+        _db = db;
+        _ledger = ledger;
+    }
+
+    private static InvoiceDto ToDto(Invoice i)
+    {
+        var paid = i.Payments.Sum(p => p.Amount);
+        return new InvoiceDto(
+            i.Id, i.InvoiceNumber, i.SalesOrderId, i.SalesOrder?.OrderNumber ?? "",
+            i.SalesOrder?.Customer?.Name ?? "", i.IssueDate, i.DueDate, i.Status, i.TotalAmount,
+            paid, i.TotalAmount - paid);
+    }
+
+    [HttpGet]
+    public async Task<ActionResult<List<InvoiceDto>>> GetAll([FromQuery] InvoiceStatus? status)
+    {
+        var query = _db.Invoices
+            .Include(i => i.SalesOrder).ThenInclude(o => o!.Customer)
+            .Include(i => i.Payments)
+            .AsQueryable();
+
+        if (status.HasValue) query = query.Where(i => i.Status == status.Value);
+
+        var invoices = await query.OrderByDescending(i => i.IssueDate).ToListAsync();
+        return Ok(invoices.Select(ToDto));
+    }
+
+    [HttpGet("{id}")]
+    public async Task<ActionResult<InvoiceDto>> GetById(int id)
+    {
+        var invoice = await _db.Invoices
+            .Include(i => i.SalesOrder).ThenInclude(o => o!.Customer)
+            .Include(i => i.Payments)
+            .FirstOrDefaultAsync(i => i.Id == id);
+        return invoice is null ? NotFound() : Ok(ToDto(invoice));
+    }
+
+    // Generates an invoice from a Fulfilled sales order — one invoice per order.
+    // Automatically posts: Debit Accounts Receivable, Credit Sales Revenue.
+    [HttpPost]
+    [Authorize(Roles = "Admin,SalesExecutive,Accountant")]
+    public async Task<ActionResult<InvoiceDto>> Create(CreateInvoiceDto dto)
+    {
+        var order = await _db.SalesOrders.Include(o => o.Invoice).FirstOrDefaultAsync(o => o.Id == dto.SalesOrderId);
+        if (order is null) return NotFound("Sales order not found.");
+        if (order.Status != SalesOrderStatus.Fulfilled) return BadRequest("Only Fulfilled orders can be invoiced.");
+        if (order.Invoice is not null) return Conflict("This order already has an invoice.");
+
+        var invoice = new Invoice
+        {
+            InvoiceNumber = $"INV-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            SalesOrderId = order.Id,
+            DueDate = dto.DueDate,
+            TotalAmount = order.TotalAmount
+        };
+        _db.Invoices.Add(invoice);
+        await _db.SaveChangesAsync();
+
+        try
+        {
+            await _ledger.PostEntryAsync(
+                StandardAccounts.AccountsReceivable, StandardAccounts.SalesRevenue,
+                invoice.TotalAmount, $"Invoice {invoice.InvoiceNumber}", "Invoice", invoice.Id);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Invoice still stands even if the ledger accounts aren't set up yet — surface a clear warning instead of failing the whole invoice.
+            return Ok(new
+            {
+                Invoice = ToDto(await _db.Invoices.Include(i => i.SalesOrder).ThenInclude(o => o!.Customer).Include(i => i.Payments).FirstAsync(i => i.Id == invoice.Id)),
+                Warning = $"Invoice created, but ledger posting failed: {ex.Message}"
+            });
+        }
+
+        var saved = await _db.Invoices
+            .Include(i => i.SalesOrder).ThenInclude(o => o!.Customer).Include(i => i.Payments)
+            .FirstAsync(i => i.Id == invoice.Id);
+
+        return CreatedAtAction(nameof(GetById), new { id = saved.Id }, ToDto(saved));
+    }
+}
+
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+public class PaymentsController : ControllerBase
+{
+    private readonly ApplicationDbContext _db;
+    private readonly ILedgerService _ledger;
+    public PaymentsController(ApplicationDbContext db, ILedgerService ledger)
+    {
+        _db = db;
+        _ledger = ledger;
+    }
+
+    // Records a payment against an invoice and updates its status (Unpaid → PartiallyPaid → Paid).
+    // Automatically posts: Debit Cash/Bank, Credit Accounts Receivable.
+    [HttpPost]
+    [Authorize(Roles = "Admin,Accountant")]
+    public async Task<IActionResult> Record(RecordPaymentDto dto)
+    {
+        var invoice = await _db.Invoices.Include(i => i.Payments).FirstOrDefaultAsync(i => i.Id == dto.InvoiceId);
+        if (invoice is null) return NotFound("Invoice not found.");
+        if (dto.Amount <= 0) return BadRequest("Payment amount must be positive.");
+
+        var alreadyPaid = invoice.Payments.Sum(p => p.Amount);
+        var due = invoice.TotalAmount - alreadyPaid;
+        if (dto.Amount > due) return BadRequest($"Payment exceeds amount due ({due:C}).");
+
+        var payment = new Payment
+        {
+            InvoiceId = dto.InvoiceId,
+            Amount = dto.Amount,
+            Method = dto.Method,
+            Reference = dto.Reference
+        };
+        _db.Payments.Add(payment);
+
+        var newPaidTotal = alreadyPaid + dto.Amount;
+        invoice.Status = newPaidTotal >= invoice.TotalAmount
+            ? InvoiceStatus.Paid
+            : InvoiceStatus.PartiallyPaid;
+
+        await _db.SaveChangesAsync();
+
+        var debitCode = dto.Method == PaymentMethod.Cash ? StandardAccounts.Cash : StandardAccounts.Bank;
+        string? warning = null;
+        try
+        {
+            await _ledger.PostEntryAsync(
+                debitCode, StandardAccounts.AccountsReceivable,
+                dto.Amount, $"Payment for invoice {invoice.InvoiceNumber}", "Payment", payment.Id);
+        }
+        catch (InvalidOperationException ex)
+        {
+            warning = $"Payment recorded, but ledger posting failed: {ex.Message}";
+        }
+
+        return Ok(new { invoice.Id, invoice.Status, AmountDue = invoice.TotalAmount - newPaidTotal, Warning = warning });
+    }
+}
