@@ -43,8 +43,8 @@ public class LeaveRequestsController : ControllerBase
         var leave = new LeaveRequest
         {
             EmployeeId = dto.EmployeeId,
-            StartDate = dto.StartDate,
-            EndDate = dto.EndDate,
+            StartDate = DateTime.SpecifyKind(dto.StartDate, DateTimeKind.Utc),
+            EndDate = DateTime.SpecifyKind(dto.EndDate, DateTimeKind.Utc),
             Type = dto.Type,
             Reason = dto.Reason
         };

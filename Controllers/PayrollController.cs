@@ -46,7 +46,9 @@ public class PayrollController : ControllerBase
         if (employee is null) return NotFound("Employee not found.");
 
         var alreadyExists = await _db.PayrollRuns.AnyAsync(p =>
-            p.EmployeeId == dto.EmployeeId && p.PeriodStart == dto.PeriodStart.Date && p.PeriodEnd == dto.PeriodEnd.Date);
+        p.EmployeeId == dto.EmployeeId &&
+        p.PeriodStart == DateTime.SpecifyKind(dto.PeriodStart.Date, DateTimeKind.Utc) &&
+        p.PeriodEnd == DateTime.SpecifyKind(dto.PeriodEnd.Date, DateTimeKind.Utc));
         if (alreadyExists) return Conflict("A payroll run already exists for this employee and period.");
 
         var absentDays = await _db.Attendances.CountAsync(a =>
@@ -62,8 +64,8 @@ public class PayrollController : ControllerBase
         var run = new PayrollRun
         {
             EmployeeId = dto.EmployeeId,
-            PeriodStart = dto.PeriodStart.Date,
-            PeriodEnd = dto.PeriodEnd.Date,
+            PeriodStart = DateTime.SpecifyKind(dto.PeriodStart.Date, DateTimeKind.Utc),
+            PeriodEnd = DateTime.SpecifyKind(dto.PeriodEnd.Date, DateTimeKind.Utc),
             GrossPay = employee.Salary,
             Deductions = totalDeductions,
             NetPay = netPay

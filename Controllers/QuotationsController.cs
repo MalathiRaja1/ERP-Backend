@@ -49,7 +49,7 @@ public class QuotationsController : ControllerBase
         {
             QuotationNumber = $"QT-{DateTime.UtcNow:yyyyMMddHHmmss}",
             CustomerId = dto.CustomerId,
-            ValidUntil = dto.ValidUntil,
+            ValidUntil = DateTime.SpecifyKind(dto.ValidUntil, DateTimeKind.Utc),
             Notes = dto.Notes,
             CreatedByUserId = User.FindFirst("sub")?.Value,
             Items = dto.Items.Select(i => new QuotationItem
