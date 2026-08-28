@@ -77,7 +77,7 @@ public class EmployeesController : ControllerBase
             JobTitle = dto.JobTitle,
             Phone = dto.Phone,
             Salary = dto.Salary,
-            HireDate = dto.HireDate
+            HireDate = DateTime.SpecifyKind(dto.HireDate, DateTimeKind.Utc)
         };
         _db.Employees.Add(employee);
         await _db.SaveChangesAsync();
