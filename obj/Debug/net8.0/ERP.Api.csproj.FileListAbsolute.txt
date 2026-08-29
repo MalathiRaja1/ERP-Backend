@@ -124,3 +124,4 @@ D:\Malathi\Windows\ERP.Api\ERP.Api\bin\Debug\net8.0\Microsoft.Extensions.Logging
 D:\Malathi\Windows\ERP.Api\ERP.Api\bin\Debug\net8.0\Microsoft.Extensions.Logging.Abstractions.dll
 D:\Malathi\Windows\ERP.Api\ERP.Api\bin\Debug\net8.0\Npgsql.dll
 D:\Malathi\Windows\ERP.Api\ERP.Api\bin\Debug\net8.0\Npgsql.EntityFrameworkCore.PostgreSQL.dll
+D:\Malathi\Windows\ERP.Api\ERP.Api\obj\Debug\net8.0\ERP.Api.sourcelink.json
