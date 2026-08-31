@@ -1,6 +1,7 @@
 using ERP.Api.Data;
 using ERP.Api.DTOs.Sales;
 using ERP.Api.Entities;
+using ERP.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +14,12 @@ namespace ERP.Api.Controllers;
 public class QuotationsController : ControllerBase
 {
     private readonly ApplicationDbContext _db;
-    public QuotationsController(ApplicationDbContext db) => _db = db;
+    private readonly IPdfService _pdf;
+    public QuotationsController(ApplicationDbContext db, IPdfService pdf)
+    {
+        _db = db;
+        _pdf = pdf;
+    }
 
     private static QuotationDto ToDto(Quotation q) => new(
         q.Id, q.QuotationNumber, q.CustomerId, q.Customer?.Name ?? "",
@@ -114,5 +120,20 @@ public class QuotationsController : ControllerBase
         await _db.SaveChangesAsync();
 
         return Ok(new { order.Id, order.OrderNumber });
+    }
+
+    // Renders a printable PDF quotation — line items, total, notes.
+    [HttpGet("{id}/pdf")]
+    public async Task<IActionResult> DownloadPdf(int id)
+    {
+        var quotation = await _db.Quotations
+            .Include(q => q.Customer)
+            .Include(q => q.Items).ThenInclude(i => i.Product)
+            .FirstOrDefaultAsync(q => q.Id == id);
+
+        if (quotation is null) return NotFound();
+
+        var bytes = _pdf.GenerateQuotationPdf(quotation);
+        return File(bytes, "application/pdf", $"{quotation.QuotationNumber}.pdf");
     }
 }

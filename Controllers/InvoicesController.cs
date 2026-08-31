@@ -15,10 +15,12 @@ public class InvoicesController : ControllerBase
 {
     private readonly ApplicationDbContext _db;
     private readonly ILedgerService _ledger;
-    public InvoicesController(ApplicationDbContext db, ILedgerService ledger)
+    private readonly IPdfService _pdf;
+    public InvoicesController(ApplicationDbContext db, ILedgerService ledger, IPdfService pdf)
     {
         _db = db;
         _ledger = ledger;
+        _pdf = pdf;
     }
 
     private static InvoiceDto ToDto(Invoice i)
@@ -83,7 +85,6 @@ public class InvoicesController : ControllerBase
         }
         catch (InvalidOperationException ex)
         {
-            // Invoice still stands even if the ledger accounts aren't set up yet — surface a clear warning instead of failing the whole invoice.
             return Ok(new
             {
                 Invoice = ToDto(await _db.Invoices.Include(i => i.SalesOrder).ThenInclude(o => o!.Customer).Include(i => i.Payments).FirstAsync(i => i.Id == invoice.Id)),
@@ -96,6 +97,22 @@ public class InvoicesController : ControllerBase
             .FirstAsync(i => i.Id == invoice.Id);
 
         return CreatedAtAction(nameof(GetById), new { id = saved.Id }, ToDto(saved));
+    }
+
+    // Renders a printable PDF for this invoice — line items, totals, amount due.
+    [HttpGet("{id}/pdf")]
+    public async Task<IActionResult> DownloadPdf(int id)
+    {
+        var invoice = await _db.Invoices
+            .Include(i => i.SalesOrder).ThenInclude(o => o!.Customer)
+            .Include(i => i.SalesOrder).ThenInclude(o => o!.Items).ThenInclude(item => item.Product)
+            .Include(i => i.Payments)
+            .FirstOrDefaultAsync(i => i.Id == id);
+
+        if (invoice is null) return NotFound();
+
+        var bytes = _pdf.GenerateInvoicePdf(invoice);
+        return File(bytes, "application/pdf", $"{invoice.InvoiceNumber}.pdf");
     }
 }
 
@@ -112,8 +129,6 @@ public class PaymentsController : ControllerBase
         _ledger = ledger;
     }
 
-    // Records a payment against an invoice and updates its status (Unpaid → PartiallyPaid → Paid).
-    // Automatically posts: Debit Cash/Bank, Credit Accounts Receivable.
     [HttpPost]
     [Authorize(Roles = "Admin,Accountant")]
     public async Task<IActionResult> Record(RecordPaymentDto dto)

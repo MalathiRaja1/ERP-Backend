@@ -46,7 +46,7 @@ builder.Services.AddAuthentication(options =>
     });
 
 builder.Services.AddScoped<ITokenService, TokenService>();
-
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 // --- CORS (allow the Vercel-hosted React frontend + local dev) ---
 var frontendOrigins = builder.Configuration.GetSection("FrontendOrigins").Get<string[]>()
     ?? new[] { "http://localhost:5173" };
@@ -64,6 +64,7 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddScoped<ERP.Api.Services.ILedgerService, ERP.Api.Services.LedgerService>();
 builder.Services.AddScoped<ERP.Api.Services.IEmailService, ERP.Api.Services.SendGridEmailService>();
+builder.Services.AddScoped<ERP.Api.Services.IPdfService, ERP.Api.Services.PdfService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddHttpContextAccessor();
 //builder.Services.AddSwaggerGen();
