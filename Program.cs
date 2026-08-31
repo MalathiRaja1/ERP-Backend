@@ -63,6 +63,7 @@ builder.Services.AddControllers()
     .AddJsonOptions(options =>
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddScoped<ERP.Api.Services.ILedgerService, ERP.Api.Services.LedgerService>();
+builder.Services.AddScoped<ERP.Api.Services.IEmailService, ERP.Api.Services.SendGridEmailService>();
 builder.Services.AddEndpointsApiExplorer();
 //builder.Services.AddSwaggerGen();
 builder.Services.AddSwaggerGen(options =>

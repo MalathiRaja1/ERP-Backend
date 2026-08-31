@@ -15,10 +15,12 @@ public class PayrollController : ControllerBase
 {
     private readonly ApplicationDbContext _db;
     private readonly ILedgerService _ledger;
-    public PayrollController(ApplicationDbContext db, ILedgerService ledger)
+    private readonly IEmailService _email;
+    public PayrollController(ApplicationDbContext db, ILedgerService ledger, IEmailService email)
     {
         _db = db;
         _ledger = ledger;
+        _email = email;
     }
 
     private static PayrollRunDto ToDto(PayrollRun p, int absentDays) => new(
@@ -33,11 +35,9 @@ public class PayrollController : ControllerBase
         if (employeeId.HasValue) query = query.Where(p => p.EmployeeId == employeeId.Value);
 
         var runs = await query.OrderByDescending(p => p.PeriodStart).ToListAsync();
-        return Ok(runs.Select(r => ToDto(r, 0))); // absent-day count only recomputed at generation time
+        return Ok(runs.Select(r => ToDto(r, 0)));
     }
 
-    // Generates a payroll run for one employee/period. Gross pay = employee's monthly salary.
-    // Deductions = (salary / 30 * Absent days in that period) + any manual AdditionalDeductions entered.
     [HttpPost("generate")]
     [Authorize(Roles = "Admin,HRManager")]
     public async Task<ActionResult<PayrollRunDto>> Generate(GeneratePayrollDto dto)
@@ -45,15 +45,16 @@ public class PayrollController : ControllerBase
         var employee = await _db.Employees.Include(e => e.User).FirstOrDefaultAsync(e => e.Id == dto.EmployeeId);
         if (employee is null) return NotFound("Employee not found.");
 
+        var periodStart = DateTime.SpecifyKind(dto.PeriodStart.Date, DateTimeKind.Utc);
+        var periodEnd = DateTime.SpecifyKind(dto.PeriodEnd.Date, DateTimeKind.Utc);
+
         var alreadyExists = await _db.PayrollRuns.AnyAsync(p =>
-        p.EmployeeId == dto.EmployeeId &&
-        p.PeriodStart == DateTime.SpecifyKind(dto.PeriodStart.Date, DateTimeKind.Utc) &&
-        p.PeriodEnd == DateTime.SpecifyKind(dto.PeriodEnd.Date, DateTimeKind.Utc));
+            p.EmployeeId == dto.EmployeeId && p.PeriodStart == periodStart && p.PeriodEnd == periodEnd);
         if (alreadyExists) return Conflict("A payroll run already exists for this employee and period.");
 
         var absentDays = await _db.Attendances.CountAsync(a =>
             a.EmployeeId == dto.EmployeeId &&
-            a.Date >= dto.PeriodStart.Date && a.Date <= dto.PeriodEnd.Date &&
+            a.Date >= periodStart && a.Date <= periodEnd &&
             a.Status == AttendanceStatus.Absent);
 
         var dailyRate = employee.Salary / 30m;
@@ -64,8 +65,8 @@ public class PayrollController : ControllerBase
         var run = new PayrollRun
         {
             EmployeeId = dto.EmployeeId,
-            PeriodStart = DateTime.SpecifyKind(dto.PeriodStart.Date, DateTimeKind.Utc),
-            PeriodEnd = DateTime.SpecifyKind(dto.PeriodEnd.Date, DateTimeKind.Utc),
+            PeriodStart = periodStart,
+            PeriodEnd = periodEnd,
             GrossPay = employee.Salary,
             Deductions = totalDeductions,
             NetPay = netPay
@@ -76,7 +77,7 @@ public class PayrollController : ControllerBase
         return Ok(ToDto(run, absentDays) with { EmployeeName = employee.User?.FullName ?? "", EmployeeCode = employee.EmployeeCode });
     }
 
-    // Marks a run as paid and posts Debit Salary Expense / Credit Bank for the net pay amount.
+    // Marks a run as paid, posts Debit Salary Expense / Credit Bank, and emails the employee a payslip summary.
     [HttpPost("{id}/mark-paid")]
     [Authorize(Roles = "Admin,HRManager,Accountant")]
     public async Task<IActionResult> MarkPaid(int id)
@@ -98,6 +99,20 @@ public class PayrollController : ControllerBase
         catch (InvalidOperationException ex)
         {
             warning = $"Marked paid, but ledger posting failed: {ex.Message}";
+        }
+
+        if (run.Employee?.User?.Email is not null)
+        {
+            var html = $@"
+                <h2>Payslip</h2>
+                <p>Hi {run.Employee.User.FullName},</p>
+                <p>Your salary for the period <b>{run.PeriodStart:d}</b> to <b>{run.PeriodEnd:d}</b> has been paid.</p>
+                <table border='1' cellpadding='6' style='border-collapse:collapse'>
+                    <tr><td>Gross Pay</td><td>₹{run.GrossPay:F2}</td></tr>
+                    <tr><td>Deductions</td><td>₹{run.Deductions:F2}</td></tr>
+                    <tr><td><b>Net Pay</b></td><td><b>₹{run.NetPay:F2}</b></td></tr>
+                </table>";
+            await _email.SendAsync(run.Employee.User.Email, run.Employee.User.FullName, "Your Payslip", html);
         }
 
         return Ok(new { run.Id, run.PaidOn, Warning = warning });
