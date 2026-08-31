@@ -1,12 +1,23 @@
 using ERP.Api.Entities;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
 
 namespace ERP.Api.Data;
 
 public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 {
-    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options) { }
+    private readonly IHttpContextAccessor? _httpContextAccessor;
+
+    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, IHttpContextAccessor? httpContextAccessor = null)
+        : base(options)
+    {
+        _httpContextAccessor = httpContextAccessor;
+    }
 
     // Inventory
     public DbSet<Category> Categories => Set<Category>();
@@ -36,11 +47,14 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
     public DbSet<Attendance> Attendances => Set<Attendance>();
 
+    // Audit
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
 
-        // --- Decimal precision (avoids the truncation warnings) ---
+        // --- Decimal precision ---
         builder.Entity<Product>().Property(p => p.UnitPrice).HasPrecision(18, 2);
         builder.Entity<Customer>().Property(c => c.CreditLimit).HasPrecision(18, 2);
         builder.Entity<Quotation>().Property(q => q.TotalAmount).HasPrecision(18, 2);
@@ -56,7 +70,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<PayrollRun>().Property(p => p.Deductions).HasPrecision(18, 2);
         builder.Entity<PayrollRun>().Property(p => p.NetPay).HasPrecision(18, 2);
 
-        // --- Restrict delete behavior to avoid multiple-cascade-path errors on SQL Server ---
+        // --- FK / delete behavior ---
         builder.Entity<Product>()
             .HasOne(p => p.Category).WithMany(c => c.Products)
             .HasForeignKey(p => p.CategoryId).OnDelete(DeleteBehavior.Restrict);
@@ -94,7 +108,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             .HasForeignKey(a => a.EmployeeId).OnDelete(DeleteBehavior.Cascade);
 
         builder.Entity<Attendance>()
-            .HasIndex(a => new { a.EmployeeId, a.Date }).IsUnique(); // one record per employee per day
+            .HasIndex(a => new { a.EmployeeId, a.Date }).IsUnique();
 
         builder.Entity<SalesOrderItem>()
             .HasOne(i => i.SalesOrder).WithMany(o => o.Items)
@@ -127,10 +141,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<Account>().HasIndex(a => a.Code).IsUnique();
         builder.Entity<Employee>().HasIndex(e => e.EmployeeCode).IsUnique();
 
-
-        // Postgres requires DateTime values tagged as UTC for 'timestamp with time zone' columns.
-        // This converter automatically stamps every DateTime property as UTC on save/read,
-        // so individual controllers don't need to do it manually.
+        // --- Postgres UTC DateTime converter, applied to every DateTime/DateTime? property ---
         var utcConverter = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
             v => v.Kind == DateTimeKind.Utc ? v : DateTime.SpecifyKind(v, DateTimeKind.Utc),
             v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
@@ -149,5 +160,101 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
                     property.SetValueConverter(nullableUtcConverter);
             }
         }
+    }
+
+    // Entity types we deliberately don't audit — Identity's own tables (too noisy / not business data)
+    // and AuditLog itself (would recurse).
+    private static readonly HashSet<Type> ExcludedFromAudit = new()
+    {
+        typeof(AuditLog),
+        typeof(Microsoft.AspNetCore.Identity.IdentityRole),
+        typeof(Microsoft.AspNetCore.Identity.IdentityUserRole<string>),
+        typeof(Microsoft.AspNetCore.Identity.IdentityUserClaim<string>),
+        typeof(Microsoft.AspNetCore.Identity.IdentityUserLogin<string>),
+        typeof(Microsoft.AspNetCore.Identity.IdentityUserToken<string>),
+        typeof(Microsoft.AspNetCore.Identity.IdentityRoleClaim<int>)
+    };
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var auditEntries = BuildAuditEntries();
+        var result = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+
+        if (auditEntries.Count > 0)
+        {
+            AuditLogs.AddRange(auditEntries);
+            await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        return result;
+    }
+
+    private List<AuditLog> BuildAuditEntries()
+    {
+        var userId = _httpContextAccessor?.HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier);
+        var userName = _httpContextAccessor?.HttpContext?.User?.FindFirstValue("fullName") ?? "System";
+
+        var logs = new List<AuditLog>();
+
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (ExcludedFromAudit.Contains(entry.Entity.GetType())) continue;
+            if (entry.Entity is ApplicationUser) continue; // user records handled separately, avoid PII noise
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted)) continue;
+
+            var entityName = entry.Entity.GetType().Name;
+            var entityId = GetEntityId(entry);
+
+            string? summary = entry.State switch
+            {
+                EntityState.Added => "Record created",
+                EntityState.Deleted => "Record deleted",
+                EntityState.Modified => BuildChangeSummary(entry),
+                _ => null
+            };
+
+            // Skip Modified entries where nothing meaningful actually changed (e.g. a no-op save)
+            if (entry.State == EntityState.Modified && string.IsNullOrEmpty(summary)) continue;
+
+            logs.Add(new AuditLog
+            {
+                UserId = userId,
+                UserName = userName,
+                Action = entry.State switch
+                {
+                    EntityState.Added => AuditAction.Created,
+                    EntityState.Deleted => AuditAction.Deleted,
+                    _ => AuditAction.Updated
+                },
+                EntityName = entityName,
+                EntityId = entityId,
+                Summary = summary
+            });
+        }
+
+        return logs;
+    }
+
+    private static string GetEntityId(EntityEntry entry)
+    {
+        var pk = entry.Metadata.FindPrimaryKey();
+        if (pk == null) return "";
+        var values = pk.Properties.Select(p => entry.Property(p.Name).CurrentValue?.ToString() ?? "");
+        return string.Join(",", values);
+    }
+
+    private static string? BuildChangeSummary(EntityEntry entry)
+    {
+        var sb = new StringBuilder();
+        foreach (var prop in entry.Properties)
+        {
+            if (!prop.IsModified) continue;
+            var original = prop.OriginalValue;
+            var current = prop.CurrentValue;
+            if (Equals(original, current)) continue;
+            if (sb.Length > 0) sb.Append(", ");
+            sb.Append($"{prop.Metadata.Name}: {original} -> {current}");
+        }
+        return sb.Length > 0 ? sb.ToString() : null;
     }
 }

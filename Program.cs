@@ -65,6 +65,7 @@ builder.Services.AddControllers()
 builder.Services.AddScoped<ERP.Api.Services.ILedgerService, ERP.Api.Services.LedgerService>();
 builder.Services.AddScoped<ERP.Api.Services.IEmailService, ERP.Api.Services.SendGridEmailService>();
 builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddHttpContextAccessor();
 //builder.Services.AddSwaggerGen();
 builder.Services.AddSwaggerGen(options =>
 {
