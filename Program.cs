@@ -65,6 +65,8 @@ builder.Services.AddControllers()
 builder.Services.AddScoped<ERP.Api.Services.ILedgerService, ERP.Api.Services.LedgerService>();
 builder.Services.AddScoped<ERP.Api.Services.IEmailService, ERP.Api.Services.SendGridEmailService>();
 builder.Services.AddScoped<ERP.Api.Services.IPdfService, ERP.Api.Services.PdfService>();
+builder.Services.AddScoped<ERP.Api.Services.IDocumentNumberingService, ERP.Api.Services.DocumentNumberingService>();
+builder.Services.AddScoped<ERP.Api.Services.ITaxCalculationService, ERP.Api.Services.TaxCalculationService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddHttpContextAccessor();
 //builder.Services.AddSwaggerGen();

@@ -8,6 +8,8 @@ public class Customer
     public string? Phone { get; set; }
     public string? Address { get; set; }
     public decimal CreditLimit { get; set; }
+    public string? Gstin { get; set; }
+    public string? State { get; set; }
 
     public ICollection<SalesOrder> SalesOrders { get; set; } = new List<SalesOrder>();
 }
@@ -35,10 +37,16 @@ public class Quotation
     public QuotationStatus Status { get; set; } = QuotationStatus.Draft;
     public decimal TotalAmount { get; set; }
     public string? Notes { get; set; }
+    public decimal Subtotal { get; set; }      // sum of line items before tax
+    public decimal CgstAmount { get; set; }
+    public decimal SgstAmount { get; set; }
+    public decimal IgstAmount { get; set; }
+    public string? TermsAndConditions { get; set; }
     public string? CreatedByUserId { get; set; }
 
     public int? ConvertedSalesOrderId { get; set; }
     public SalesOrder? ConvertedSalesOrder { get; set; }
+    public decimal TaxRatePercent { get; set; }
 
     public ICollection<QuotationItem> Items { get; set; } = new List<QuotationItem>();
 }
@@ -55,6 +63,7 @@ public class QuotationItem
 
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
+    public decimal TaxRatePercent { get; set; }
 }
 
 public enum SalesOrderStatus
@@ -80,6 +89,19 @@ public class SalesOrder
 
     public ICollection<SalesOrderItem> Items { get; set; } = new List<SalesOrderItem>();
     public Invoice? Invoice { get; set; }
+    public int? ProjectId { get; set; }
+    public Entities.Project? Project { get; set; }
+    public string? Gstin { get; set; }
+    public string? State { get; set; }
+
+    public decimal Subtotal { get; set; }      // sum of line items before tax
+    public decimal CgstAmount { get; set; }
+    public decimal SgstAmount { get; set; }
+    public decimal IgstAmount { get; set; }
+    public string? TermsAndConditions { get; set; }
+
+
+
 }
 
 public class SalesOrderItem
@@ -94,6 +116,7 @@ public class SalesOrderItem
 
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
+    public decimal TaxRatePercent { get; set; }
 }
 
 public enum InvoiceStatus
@@ -116,6 +139,16 @@ public class Invoice
     public DateTime DueDate { get; set; }
     public InvoiceStatus Status { get; set; } = InvoiceStatus.Unpaid;
     public decimal TotalAmount { get; set; }
+
+    public decimal Subtotal { get; set; }
+    public decimal CgstAmount { get; set; }
+    public decimal SgstAmount { get; set; }
+    public decimal IgstAmount { get; set; }
+    public string? TermsAndConditions { get; set; }
+    public string? Irn { get; set; }
+    public string? AckNumber { get; set; }
+    public DateTime? AckDate { get; set; }
+    public string? QrCodeData { get; set; }
 
     public ICollection<Payment> Payments { get; set; } = new List<Payment>();
 }

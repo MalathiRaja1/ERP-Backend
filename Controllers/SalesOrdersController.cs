@@ -18,9 +18,14 @@ public class SalesOrdersController : ControllerBase
 
     private static SalesOrderDto ToDto(SalesOrder o) => new(
         o.Id, o.OrderNumber, o.CustomerId, o.Customer?.Name ?? "",
-        o.OrderDate, o.Status, o.TotalAmount, o.Invoice != null,
-        o.Items.Select(i => new SalesOrderItemDto(
-            i.Id, i.ProductId, i.Product?.Name ?? "", i.Quantity, i.UnitPrice, i.Quantity * i.UnitPrice)).ToList());
+        o.OrderDate, o.Status,
+        o.Subtotal, o.CgstAmount, o.SgstAmount, o.IgstAmount, o.TotalAmount, o.Invoice != null,
+        o.Items.Select(i =>
+        {
+            var lineSubtotal = i.Quantity * i.UnitPrice;
+            var lineTax = Math.Round(lineSubtotal * i.TaxRatePercent / 100m, 2);
+            return new SalesOrderItemDto(i.Id, i.ProductId, i.Product?.Name ?? "", i.Product?.HsnCode, i.Quantity, i.UnitPrice, i.TaxRatePercent, lineSubtotal, lineTax, lineSubtotal + lineTax);
+        }).ToList());
 
     [HttpGet]
     public async Task<ActionResult<List<SalesOrderDto>>> GetAll([FromQuery] SalesOrderStatus? status)
@@ -60,8 +65,6 @@ public class SalesOrdersController : ControllerBase
         return NoContent();
     }
 
-    // Deducts stock for every line item from the given warehouse and marks the order Fulfilled.
-    // All-or-nothing: if any item lacks sufficient stock, nothing is deducted.
     [HttpPost("{id}/fulfill")]
     [Authorize(Roles = "Admin,SalesExecutive,InventoryManager")]
     public async Task<IActionResult> Fulfill(int id, FulfillOrderDto dto)
@@ -73,7 +76,6 @@ public class SalesOrdersController : ControllerBase
 
         await using var transaction = await _db.Database.BeginTransactionAsync();
 
-        // Check stock availability for every line before deducting anything
         var stockItems = new Dictionary<int, StockItem>();
         foreach (var item in order.Items)
         {

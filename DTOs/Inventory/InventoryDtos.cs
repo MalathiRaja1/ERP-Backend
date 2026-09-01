@@ -16,11 +16,13 @@ public record ProductDto(
     int CategoryId, string CategoryName,
     int SupplierId, string SupplierName,
     decimal UnitPrice, int ReorderLevel, bool IsActive,
+    string? HsnCode, decimal TaxRatePercent,
     int TotalStock);
 
 public record CreateProductDto(
     string Sku, string Name, string? Description,
-    int CategoryId, int SupplierId, decimal UnitPrice, int ReorderLevel);
+    int CategoryId, int SupplierId, decimal UnitPrice, int ReorderLevel,
+    string? HsnCode, decimal TaxRatePercent);
 
 public record StockLevelDto(int ProductId, string ProductName, int WarehouseId, string WarehouseName, int Quantity);
 

@@ -46,6 +46,8 @@ public class Product
     public int ReorderLevel { get; set; }
     public bool IsActive { get; set; } = true;
 
+    public string? HsnCode { get; set; } // HSN for goods / SAC for services
+    public decimal TaxRatePercent { get; set; }
     public ICollection<StockItem> StockItems { get; set; } = new List<StockItem>();
 }
 

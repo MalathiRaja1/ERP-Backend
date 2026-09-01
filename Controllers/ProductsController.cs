@@ -15,7 +15,14 @@ public class ProductsController : ControllerBase
     private readonly ApplicationDbContext _db;
     public ProductsController(ApplicationDbContext db) => _db = db;
 
-    // GET /api/products?search=&categoryId=&lowStockOnly=false
+    private static ProductDto ToDto(Product p) => new(
+        p.Id, p.Sku, p.Name, p.Description,
+        p.CategoryId, p.Category?.Name ?? "",
+        p.SupplierId, p.Supplier?.Name ?? "",
+        p.UnitPrice, p.ReorderLevel, p.IsActive,
+        p.HsnCode, p.TaxRatePercent,
+        p.StockItems.Sum(s => s.Quantity));
+
     [HttpGet]
     public async Task<ActionResult<List<ProductDto>>> GetAll(
         [FromQuery] string? search, [FromQuery] int? categoryId, [FromQuery] bool lowStockOnly = false)
@@ -34,14 +41,7 @@ public class ProductsController : ControllerBase
             query = query.Where(p => p.CategoryId == categoryId.Value);
 
         var products = await query.ToListAsync();
-
-        var result = products.Select(p => new ProductDto(
-            p.Id, p.Sku, p.Name, p.Description,
-            p.CategoryId, p.Category?.Name ?? "",
-            p.SupplierId, p.Supplier?.Name ?? "",
-            p.UnitPrice, p.ReorderLevel, p.IsActive,
-            p.StockItems.Sum(s => s.Quantity)
-        ));
+        var result = products.Select(ToDto);
 
         if (lowStockOnly)
             result = result.Where(p => p.TotalStock <= p.ReorderLevel);
@@ -56,14 +56,7 @@ public class ProductsController : ControllerBase
             .Include(x => x.Category).Include(x => x.Supplier).Include(x => x.StockItems)
             .FirstOrDefaultAsync(x => x.Id == id);
 
-        if (p is null) return NotFound();
-
-        return Ok(new ProductDto(
-            p.Id, p.Sku, p.Name, p.Description,
-            p.CategoryId, p.Category?.Name ?? "",
-            p.SupplierId, p.Supplier?.Name ?? "",
-            p.UnitPrice, p.ReorderLevel, p.IsActive,
-            p.StockItems.Sum(s => s.Quantity)));
+        return p is null ? NotFound() : Ok(ToDto(p));
     }
 
     [HttpPost]
@@ -77,14 +70,16 @@ public class ProductsController : ControllerBase
         {
             Sku = dto.Sku, Name = dto.Name, Description = dto.Description,
             CategoryId = dto.CategoryId, SupplierId = dto.SupplierId,
-            UnitPrice = dto.UnitPrice, ReorderLevel = dto.ReorderLevel
+            UnitPrice = dto.UnitPrice, ReorderLevel = dto.ReorderLevel,
+            HsnCode = dto.HsnCode, TaxRatePercent = dto.TaxRatePercent
         };
         _db.Products.Add(product);
         await _db.SaveChangesAsync();
 
         return CreatedAtAction(nameof(GetById), new { id = product.Id },
             new ProductDto(product.Id, product.Sku, product.Name, product.Description,
-                product.CategoryId, "", product.SupplierId, "", product.UnitPrice, product.ReorderLevel, true, 0));
+                product.CategoryId, "", product.SupplierId, "", product.UnitPrice, product.ReorderLevel, true,
+                product.HsnCode, product.TaxRatePercent, 0));
     }
 
     [HttpPut("{id}")]
@@ -100,12 +95,13 @@ public class ProductsController : ControllerBase
         product.SupplierId = dto.SupplierId;
         product.UnitPrice = dto.UnitPrice;
         product.ReorderLevel = dto.ReorderLevel;
+        product.HsnCode = dto.HsnCode;
+        product.TaxRatePercent = dto.TaxRatePercent;
 
         await _db.SaveChangesAsync();
         return NoContent();
     }
 
-    // Soft delete — keeps history for past sales orders / stock movements intact
     [HttpDelete("{id}")]
     [Authorize(Roles = "Admin,InventoryManager")]
     public async Task<IActionResult> Deactivate(int id)

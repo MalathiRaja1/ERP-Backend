@@ -15,17 +15,28 @@ public class QuotationsController : ControllerBase
 {
     private readonly ApplicationDbContext _db;
     private readonly IPdfService _pdf;
-    public QuotationsController(ApplicationDbContext db, IPdfService pdf)
+    private readonly IDocumentNumberingService _numbering;
+    private readonly ITaxCalculationService _tax;
+
+    public QuotationsController(ApplicationDbContext db, IPdfService pdf, IDocumentNumberingService numbering, ITaxCalculationService tax)
     {
         _db = db;
         _pdf = pdf;
+        _numbering = numbering;
+        _tax = tax;
     }
 
     private static QuotationDto ToDto(Quotation q) => new(
         q.Id, q.QuotationNumber, q.CustomerId, q.Customer?.Name ?? "",
-        q.QuotationDate, q.ValidUntil, q.Status, q.TotalAmount, q.Notes, q.ConvertedSalesOrderId,
+        q.QuotationDate, q.ValidUntil, q.Status,
+        q.Subtotal, q.CgstAmount, q.SgstAmount, q.IgstAmount, q.TotalAmount,
+        q.Notes, q.TermsAndConditions, q.ConvertedSalesOrderId,
         q.Items.Select(i => new QuotationItemDto(
-            i.Id, i.ProductId, i.Product?.Name ?? "", i.Quantity, i.UnitPrice, i.Quantity * i.UnitPrice)).ToList());
+            i.Id, i.ProductId, i.Product?.Name ?? "", i.Product?.HsnCode, i.Quantity, i.UnitPrice, i.TaxRatePercent,
+            i.Quantity * i.UnitPrice,
+            Math.Round(i.Quantity * i.UnitPrice * i.TaxRatePercent / 100m, 2),
+            i.Quantity * i.UnitPrice + Math.Round(i.Quantity * i.UnitPrice * i.TaxRatePercent / 100m, 2)
+        )).ToList());
 
     [HttpGet]
     public async Task<ActionResult<List<QuotationDto>>> GetAll([FromQuery] QuotationStatus? status)
@@ -45,27 +56,62 @@ public class QuotationsController : ControllerBase
         return q is null ? NotFound() : Ok(ToDto(q));
     }
 
+    // Computes GST per line (based on each product's own tax rate and HSN), splits into
+    // CGST+SGST (same state as company) or IGST (different state), and issues a proper
+    // financial-year sequential number (e.g. QT/2026-27/0001) instead of a timestamp.
     [HttpPost]
     [Authorize(Roles = "Admin,SalesExecutive")]
     public async Task<ActionResult<QuotationDto>> Create(CreateQuotationDto dto)
     {
         if (dto.Items.Count == 0) return BadRequest("A quotation needs at least one line item.");
 
+        var customer = await _db.Customers.FindAsync(dto.CustomerId);
+        if (customer is null) return NotFound("Customer not found.");
+
+        var companySettings = await _db.CompanySettings.FirstOrDefaultAsync();
+        var companyState = companySettings?.State ?? "";
+
+        var products = await _db.Products.Where(p => dto.Items.Select(i => i.ProductId).Contains(p.Id)).ToListAsync();
+
+        var quotationNumber = await _numbering.GetNextNumberAsync(DocumentType.Quotation);
+
         var quotation = new Quotation
         {
-            QuotationNumber = $"QT-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            QuotationNumber = quotationNumber,
             CustomerId = dto.CustomerId,
             ValidUntil = DateTime.SpecifyKind(dto.ValidUntil, DateTimeKind.Utc),
             Notes = dto.Notes,
+            TermsAndConditions = dto.TermsAndConditions ?? companySettings?.DefaultTermsAndConditions,
             CreatedByUserId = User.FindFirst("sub")?.Value,
-            Items = dto.Items.Select(i => new QuotationItem
+            Items = dto.Items.Select(i =>
             {
-                ProductId = i.ProductId,
-                Quantity = i.Quantity,
-                UnitPrice = i.UnitPrice
+                var product = products.First(p => p.Id == i.ProductId);
+                return new QuotationItem
+                {
+                    ProductId = i.ProductId,
+                    Quantity = i.Quantity,
+                    UnitPrice = i.UnitPrice,
+                    TaxRatePercent = product.TaxRatePercent
+                };
             }).ToList()
         };
-        quotation.TotalAmount = quotation.Items.Sum(i => i.Quantity * i.UnitPrice);
+
+        decimal subtotal = 0, cgst = 0, sgst = 0, igst = 0;
+        foreach (var item in quotation.Items)
+        {
+            var lineSubtotal = item.Quantity * item.UnitPrice;
+            var breakdown = _tax.Calculate(lineSubtotal, item.TaxRatePercent, companyState, customer.State);
+            subtotal += lineSubtotal;
+            cgst += breakdown.Cgst;
+            sgst += breakdown.Sgst;
+            igst += breakdown.Igst;
+        }
+
+        quotation.Subtotal = subtotal;
+        quotation.CgstAmount = cgst;
+        quotation.SgstAmount = sgst;
+        quotation.IgstAmount = igst;
+        quotation.TotalAmount = subtotal + cgst + sgst + igst;
 
         _db.Quotations.Add(quotation);
         await _db.SaveChangesAsync();
@@ -88,7 +134,8 @@ public class QuotationsController : ControllerBase
         return NoContent();
     }
 
-    // Converts an Accepted quotation into a draft SalesOrder carrying over its line items.
+    // Converts an Accepted quotation into a draft SalesOrder, carrying over line items AND
+    // the already-computed tax breakdown (so the order doesn't need to recalculate GST).
     [HttpPost("{id}/convert-to-order")]
     [Authorize(Roles = "Admin,SalesExecutive")]
     public async Task<IActionResult> ConvertToOrder(int id)
@@ -98,18 +145,25 @@ public class QuotationsController : ControllerBase
         if (quotation.ConvertedSalesOrderId is not null) return Conflict("Quotation already converted.");
         if (quotation.Status != QuotationStatus.Accepted) return BadRequest("Only Accepted quotations can be converted.");
 
+        var orderNumber = await _numbering.GetNextNumberAsync(DocumentType.SalesOrder);
+
         var order = new SalesOrder
         {
-            OrderNumber = $"SO-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            OrderNumber = orderNumber,
             CustomerId = quotation.CustomerId,
             Status = SalesOrderStatus.Draft,
+            Subtotal = quotation.Subtotal,
+            CgstAmount = quotation.CgstAmount,
+            SgstAmount = quotation.SgstAmount,
+            IgstAmount = quotation.IgstAmount,
             TotalAmount = quotation.TotalAmount,
             CreatedByUserId = User.FindFirst("sub")?.Value,
             Items = quotation.Items.Select(i => new SalesOrderItem
             {
                 ProductId = i.ProductId,
                 Quantity = i.Quantity,
-                UnitPrice = i.UnitPrice
+                UnitPrice = i.UnitPrice,
+                TaxRatePercent = i.TaxRatePercent
             }).ToList()
         };
 
@@ -122,7 +176,6 @@ public class QuotationsController : ControllerBase
         return Ok(new { order.Id, order.OrderNumber });
     }
 
-    // Renders a printable PDF quotation — line items, total, notes.
     [HttpGet("{id}/pdf")]
     public async Task<IActionResult> DownloadPdf(int id)
     {
@@ -133,7 +186,8 @@ public class QuotationsController : ControllerBase
 
         if (quotation is null) return NotFound();
 
-        var bytes = _pdf.GenerateQuotationPdf(quotation);
-        return File(bytes, "application/pdf", $"{quotation.QuotationNumber}.pdf");
+        var companySettings = await _db.CompanySettings.FirstOrDefaultAsync() ?? new CompanySettings();
+        var bytes = _pdf.GenerateQuotationPdf(quotation, companySettings);
+        return File(bytes, "application/pdf", $"{quotation.QuotationNumber.Replace("/", "-")}.pdf");
     }
 }

@@ -16,11 +16,14 @@ public class InvoicesController : ControllerBase
     private readonly ApplicationDbContext _db;
     private readonly ILedgerService _ledger;
     private readonly IPdfService _pdf;
-    public InvoicesController(ApplicationDbContext db, ILedgerService ledger, IPdfService pdf)
+    private readonly IDocumentNumberingService _numbering;
+
+    public InvoicesController(ApplicationDbContext db, ILedgerService ledger, IPdfService pdf, IDocumentNumberingService numbering)
     {
         _db = db;
         _ledger = ledger;
         _pdf = pdf;
+        _numbering = numbering;
     }
 
     private static InvoiceDto ToDto(Invoice i)
@@ -28,8 +31,10 @@ public class InvoicesController : ControllerBase
         var paid = i.Payments.Sum(p => p.Amount);
         return new InvoiceDto(
             i.Id, i.InvoiceNumber, i.SalesOrderId, i.SalesOrder?.OrderNumber ?? "",
-            i.SalesOrder?.Customer?.Name ?? "", i.IssueDate, i.DueDate, i.Status, i.TotalAmount,
-            paid, i.TotalAmount - paid);
+            i.SalesOrder?.Customer?.Name ?? "", i.IssueDate, i.DueDate, i.Status,
+            i.Subtotal, i.CgstAmount, i.SgstAmount, i.IgstAmount, i.TotalAmount,
+            paid, i.TotalAmount - paid, i.TermsAndConditions,
+            i.Irn, i.AckNumber, i.AckDate);
     }
 
     [HttpGet]
@@ -56,8 +61,8 @@ public class InvoicesController : ControllerBase
         return invoice is null ? NotFound() : Ok(ToDto(invoice));
     }
 
-    // Generates an invoice from a Fulfilled sales order — one invoice per order.
-    // Automatically posts: Debit Accounts Receivable, Credit Sales Revenue.
+    // Generates an invoice from a Fulfilled sales order — carries over the order's GST breakdown,
+    // issues a proper financial-year invoice number (e.g. INV/2026-27/0001), and posts the ledger.
     [HttpPost]
     [Authorize(Roles = "Admin,SalesExecutive,Accountant")]
     public async Task<ActionResult<InvoiceDto>> Create(CreateInvoiceDto dto)
@@ -67,12 +72,20 @@ public class InvoicesController : ControllerBase
         if (order.Status != SalesOrderStatus.Fulfilled) return BadRequest("Only Fulfilled orders can be invoiced.");
         if (order.Invoice is not null) return Conflict("This order already has an invoice.");
 
+        var companySettings = await _db.CompanySettings.FirstOrDefaultAsync();
+        var invoiceNumber = await _numbering.GetNextNumberAsync(DocumentType.Invoice);
+
         var invoice = new Invoice
         {
-            InvoiceNumber = $"INV-{DateTime.UtcNow:yyyyMMddHHmmss}",
+            InvoiceNumber = invoiceNumber,
             SalesOrderId = order.Id,
             DueDate = dto.DueDate,
-            TotalAmount = order.TotalAmount
+            Subtotal = order.Subtotal,
+            CgstAmount = order.CgstAmount,
+            SgstAmount = order.SgstAmount,
+            IgstAmount = order.IgstAmount,
+            TotalAmount = order.TotalAmount,
+            TermsAndConditions = dto.TermsAndConditions ?? companySettings?.DefaultTermsAndConditions
         };
         _db.Invoices.Add(invoice);
         await _db.SaveChangesAsync();
@@ -99,7 +112,25 @@ public class InvoicesController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = saved.Id }, ToDto(saved));
     }
 
-    // Renders a printable PDF for this invoice — line items, totals, amount due.
+    // Manual entry point for e-invoice details (IRN/QR) once you generate them yourself via
+    // your GSP portal or the government e-invoice portal — this system does not call any
+    // live government API to generate these automatically.
+    [HttpPost("{id}/record-einvoice")]
+    [Authorize(Roles = "Admin,Accountant")]
+    public async Task<IActionResult> RecordEInvoiceDetails(int id, RecordEInvoiceDetailsDto dto)
+    {
+        var invoice = await _db.Invoices.FindAsync(id);
+        if (invoice is null) return NotFound();
+
+        invoice.Irn = dto.Irn;
+        invoice.AckNumber = dto.AckNumber;
+        invoice.AckDate = DateTime.SpecifyKind(dto.AckDate, DateTimeKind.Utc);
+        invoice.QrCodeData = dto.QrCodeData;
+
+        await _db.SaveChangesAsync();
+        return NoContent();
+    }
+
     [HttpGet("{id}/pdf")]
     public async Task<IActionResult> DownloadPdf(int id)
     {
@@ -111,8 +142,9 @@ public class InvoicesController : ControllerBase
 
         if (invoice is null) return NotFound();
 
-        var bytes = _pdf.GenerateInvoicePdf(invoice);
-        return File(bytes, "application/pdf", $"{invoice.InvoiceNumber}.pdf");
+        var companySettings = await _db.CompanySettings.FirstOrDefaultAsync() ?? new CompanySettings();
+        var bytes = _pdf.GenerateInvoicePdf(invoice, companySettings);
+        return File(bytes, "application/pdf", $"{invoice.InvoiceNumber.Replace("/", "-")}.pdf");
     }
 }
 

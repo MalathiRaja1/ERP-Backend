@@ -50,6 +50,14 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     // Audit
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    public DbSet<Project> Projects => Set<Project>();
+    public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
+    public DbSet<ProjectMilestone> ProjectMilestones => Set<ProjectMilestone>();
+    public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
+
+    public DbSet<CompanySettings> CompanySettings => Set<CompanySettings>();
+    public DbSet<DocumentSequence> DocumentSequences => Set<DocumentSequence>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -69,6 +77,27 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<PayrollRun>().Property(p => p.GrossPay).HasPrecision(18, 2);
         builder.Entity<PayrollRun>().Property(p => p.Deductions).HasPrecision(18, 2);
         builder.Entity<PayrollRun>().Property(p => p.NetPay).HasPrecision(18, 2);
+        builder.Entity<Project>().Property(p => p.Budget).HasPrecision(18, 2);
+
+        builder.Entity<Product>().Property(p => p.TaxRatePercent).HasPrecision(5, 2);
+        builder.Entity<QuotationItem>().Property(i => i.TaxRatePercent).HasPrecision(5, 2);
+        builder.Entity<SalesOrderItem>().Property(i => i.TaxRatePercent).HasPrecision(5, 2);
+        builder.Entity<Quotation>().Property(q => q.Subtotal).HasPrecision(18, 2);
+        builder.Entity<Quotation>().Property(q => q.CgstAmount).HasPrecision(18, 2);
+        builder.Entity<Quotation>().Property(q => q.SgstAmount).HasPrecision(18, 2);
+        builder.Entity<Quotation>().Property(q => q.IgstAmount).HasPrecision(18, 2);
+        builder.Entity<SalesOrder>().Property(o => o.Subtotal).HasPrecision(18, 2);
+        builder.Entity<SalesOrder>().Property(o => o.CgstAmount).HasPrecision(18, 2);
+        builder.Entity<SalesOrder>().Property(o => o.SgstAmount).HasPrecision(18, 2);
+        builder.Entity<SalesOrder>().Property(o => o.IgstAmount).HasPrecision(18, 2);
+        builder.Entity<Invoice>().Property(i => i.Subtotal).HasPrecision(18, 2);
+        builder.Entity<Invoice>().Property(i => i.CgstAmount).HasPrecision(18, 2);
+        builder.Entity<Invoice>().Property(i => i.SgstAmount).HasPrecision(18, 2);
+        builder.Entity<Invoice>().Property(i => i.IgstAmount).HasPrecision(18, 2);
+        builder.Entity<Customer>().Property(c => c.CreditLimit).HasPrecision(18, 2);
+
+        builder.Entity<DocumentSequence>().HasIndex(s => new { s.DocumentType, s.FinancialYear }).IsUnique();
+
 
         // --- FK / delete behavior ---
         builder.Entity<Product>()
@@ -132,6 +161,46 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<Employee>()
             .HasIndex(e => e.UserId).IsUnique();
+
+        builder.Entity<Project>()
+            .HasOne(p => p.Customer).WithMany()
+            .HasForeignKey(p => p.CustomerId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<Project>()
+            .HasOne(p => p.ManagerEmployee).WithMany()
+            .HasForeignKey(p => p.ManagerEmployeeId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<ProjectMember>()
+            .HasOne(m => m.Project).WithMany(p => p.Members)
+            .HasForeignKey(m => m.ProjectId).OnDelete(DeleteBehavior.Cascade);
+
+        builder.Entity<ProjectMember>()
+            .HasOne(m => m.Employee).WithMany()
+            .HasForeignKey(m => m.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<ProjectMilestone>()
+            .HasOne(m => m.Project).WithMany(p => p.Milestones)
+            .HasForeignKey(m => m.ProjectId).OnDelete(DeleteBehavior.Cascade);
+
+        builder.Entity<ProjectTask>()
+            .HasOne(t => t.Project).WithMany(p => p.Tasks)
+            .HasForeignKey(t => t.ProjectId).OnDelete(DeleteBehavior.Cascade);
+
+        builder.Entity<ProjectTask>()
+            .HasOne(t => t.Milestone).WithMany(m => m.Tasks)
+            .HasForeignKey(t => t.MilestoneId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<ProjectTask>()
+            .HasOne(t => t.AssignedToEmployee).WithMany()
+            .HasForeignKey(t => t.AssignedToEmployeeId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<SalesOrder>()
+            .HasOne(o => o.Project).WithMany()
+            .HasForeignKey(o => o.ProjectId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<Project>().HasIndex(p => p.Code).IsUnique();
+
+
 
         // Unique business keys
         builder.Entity<Product>().HasIndex(p => p.Sku).IsUnique();
