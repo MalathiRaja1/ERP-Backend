@@ -61,8 +61,6 @@ public class InvoicesController : ControllerBase
         return invoice is null ? NotFound() : Ok(ToDto(invoice));
     }
 
-    // Generates an invoice from a Fulfilled sales order — carries over the order's GST breakdown,
-    // issues a proper financial-year invoice number (e.g. INV/2026-27/0001), and posts the ledger.
     [HttpPost]
     [Authorize(Roles = "Admin,SalesExecutive,Accountant")]
     public async Task<ActionResult<InvoiceDto>> Create(CreateInvoiceDto dto)
@@ -112,9 +110,6 @@ public class InvoicesController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = saved.Id }, ToDto(saved));
     }
 
-    // Manual entry point for e-invoice details (IRN/QR) once you generate them yourself via
-    // your GSP portal or the government e-invoice portal — this system does not call any
-    // live government API to generate these automatically.
     [HttpPost("{id}/record-einvoice")]
     [Authorize(Roles = "Admin,Accountant")]
     public async Task<IActionResult> RecordEInvoiceDetails(int id, RecordEInvoiceDetailsDto dto)
@@ -143,7 +138,9 @@ public class InvoicesController : ControllerBase
         if (invoice is null) return NotFound();
 
         var companySettings = await _db.CompanySettings.FirstOrDefaultAsync() ?? new CompanySettings();
-        var bytes = _pdf.GenerateInvoicePdf(invoice, companySettings);
+        var ewayBill = await _db.EwayBills.FirstOrDefaultAsync(e => e.InvoiceId == id);
+
+        var bytes = _pdf.GenerateInvoicePdf(invoice, companySettings, ewayBill);
         return File(bytes, "application/pdf", $"{invoice.InvoiceNumber.Replace("/", "-")}.pdf");
     }
 }

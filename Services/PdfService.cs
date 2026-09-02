@@ -1,4 +1,5 @@
 using ERP.Api.Entities;
+using QRCoder;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -7,20 +8,40 @@ namespace ERP.Api.Services;
 
 public interface IPdfService
 {
-    byte[] GenerateInvoicePdf(Invoice invoice, CompanySettings company);
+    byte[] GenerateInvoicePdf(Invoice invoice, CompanySettings company, EwayBill? ewayBill = null);
     byte[] GenerateQuotationPdf(Quotation quotation, CompanySettings company);
 }
 
 public class PdfService : IPdfService
 {
-    public byte[] GenerateInvoicePdf(Invoice invoice, CompanySettings company)
+    // Renders the e-invoice QR data (whatever string you got back from your GSP/government portal)
+    // as an actual scannable QR image. This does NOT generate a real e-invoice QR — it just draws
+    // whatever QrCodeData string you've already recorded via the manual e-invoice entry.
+    private static byte[]? GenerateQrImage(string data)
+    {
+        try
+        {
+            using var qrGenerator = new QRCodeGenerator();
+            using var qrData = qrGenerator.CreateQrCode(data, QRCodeGenerator.ECCLevel.Q);
+            var pngQr = new PngByteQRCode(qrData);
+            return pngQr.GetGraphic(10);
+        }
+        catch
+        {
+            return null; // malformed/oversized data shouldn't break PDF generation
+        }
+    }
+
+    public byte[] GenerateInvoicePdf(Invoice invoice, CompanySettings company, EwayBill? ewayBill = null)
     {
         var order = invoice.SalesOrder!;
         var customer = order.Customer!;
         var paid = invoice.Payments.Sum(p => p.Amount);
         var due = invoice.TotalAmount - paid;
         var isIntraState = !string.IsNullOrWhiteSpace(customer.State) &&
-            string.Equals(company.State?.Trim(), customer.State.Trim(), StringComparison.OrdinalIgnoreCase);
+            string.Equals(company.State?.Replace(" ", "").Trim(), customer.State.Replace(" ", "").Trim(), StringComparison.OrdinalIgnoreCase);
+
+        var qrImage = !string.IsNullOrEmpty(invoice.QrCodeData) ? GenerateQrImage(invoice.QrCodeData) : null;
 
         var document = Document.Create(container =>
         {
@@ -109,6 +130,41 @@ public class PdfService : IPdfService
                         }
                     });
 
+                    col.Item().PaddingTop(16).Row(row =>
+                    {
+                        row.RelativeItem().Column(left =>
+                        {
+                            if (!string.IsNullOrEmpty(invoice.Irn) || ewayBill is not null)
+                            {
+                                left.Item().Background(Colors.Grey.Lighten3).Padding(8).Column(c =>
+                                {
+                                    if (!string.IsNullOrEmpty(invoice.Irn))
+                                    {
+                                        c.Item().Text("e-Invoice Details").Bold().FontSize(9);
+                                        c.Item().Text($"IRN: {invoice.Irn}").FontSize(7);
+                                        if (!string.IsNullOrEmpty(invoice.AckNumber)) c.Item().Text($"Ack No: {invoice.AckNumber}").FontSize(8);
+                                        if (invoice.AckDate.HasValue) c.Item().Text($"Ack Date: {invoice.AckDate:d}").FontSize(8);
+                                    }
+                                    if (ewayBill is not null)
+                                    {
+                                        c.Item().PaddingTop(6).Text("e-Way Bill").Bold().FontSize(9);
+                                        c.Item().Text($"E-Way Bill No: {ewayBill.EwayBillNumber}").FontSize(8);
+                                        if (!string.IsNullOrEmpty(ewayBill.VehicleNumber)) c.Item().Text($"Vehicle: {ewayBill.VehicleNumber}").FontSize(8);
+                                        if (!string.IsNullOrEmpty(ewayBill.TransporterName)) c.Item().Text($"Transporter: {ewayBill.TransporterName}").FontSize(8);
+                                        if (ewayBill.DistanceKm.HasValue) c.Item().Text($"Distance: {ewayBill.DistanceKm} km").FontSize(8);
+                                        c.Item().Text($"Generated: {ewayBill.GeneratedDate:d}").FontSize(8);
+                                        if (ewayBill.ValidUntil.HasValue) c.Item().Text($"Valid Until: {ewayBill.ValidUntil:d}").FontSize(8);
+                                    }
+                                });
+                            }
+                        });
+
+                        if (qrImage is not null)
+                        {
+                            row.ConstantItem(100).Height(100).Image(qrImage);
+                        }
+                    });
+
                     col.Item().PaddingTop(16).AlignRight().Column(totals =>
                     {
                         totals.Item().Text($"Subtotal (Taxable Value): ₹{invoice.Subtotal:F2}");
@@ -125,17 +181,6 @@ public class PdfService : IPdfService
                         totals.Item().Text($"Paid: ₹{paid:F2}");
                         totals.Item().Text($"Amount Due: ₹{due:F2}").FontColor(due > 0 ? Colors.Red.Medium : Colors.Green.Medium).Bold();
                     });
-
-                    if (!string.IsNullOrEmpty(invoice.Irn))
-                    {
-                        col.Item().PaddingTop(16).Background(Colors.Grey.Lighten3).Padding(8).Column(c =>
-                        {
-                            c.Item().Text("e-Invoice Details").Bold().FontSize(9);
-                            c.Item().Text($"IRN: {invoice.Irn}").FontSize(8);
-                            if (!string.IsNullOrEmpty(invoice.AckNumber)) c.Item().Text($"Ack No: {invoice.AckNumber}").FontSize(8);
-                            if (invoice.AckDate.HasValue) c.Item().Text($"Ack Date: {invoice.AckDate:d}").FontSize(8);
-                        });
-                    }
 
                     if (!string.IsNullOrEmpty(invoice.TermsAndConditions))
                     {
@@ -155,7 +200,7 @@ public class PdfService : IPdfService
     {
         var customer = quotation.Customer!;
         var isIntraState = !string.IsNullOrWhiteSpace(customer.State) &&
-            string.Equals(company.State?.Trim(), customer.State.Trim(), StringComparison.OrdinalIgnoreCase);
+            string.Equals(company.State?.Replace(" ", "").Trim(), customer.State.Replace(" ", "").Trim(), StringComparison.OrdinalIgnoreCase);
 
         var document = Document.Create(container =>
         {
@@ -277,4 +322,6 @@ public class PdfService : IPdfService
 
         return document.GeneratePdf();
     }
+
+
 }

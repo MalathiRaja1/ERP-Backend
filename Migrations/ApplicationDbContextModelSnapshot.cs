@@ -376,6 +376,47 @@ namespace ERP.Api.Migrations
                     b.ToTable("Employees");
                 });
 
+            modelBuilder.Entity("ERP.Api.Entities.EwayBill", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("DistanceKm")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EwayBillNumber")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("GeneratedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("InvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TransporterGstin")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TransporterName")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("VehicleNumber")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InvoiceId")
+                        .IsUnique();
+
+                    b.ToTable("EwayBills");
+                });
+
             modelBuilder.Entity("ERP.Api.Entities.Invoice", b =>
                 {
                     b.Property<int>("Id")
@@ -1274,6 +1315,17 @@ namespace ERP.Api.Migrations
                     b.Navigation("Department");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("ERP.Api.Entities.EwayBill", b =>
+                {
+                    b.HasOne("ERP.Api.Entities.Invoice", "Invoice")
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Invoice");
                 });
 
             modelBuilder.Entity("ERP.Api.Entities.Invoice", b =>

@@ -58,6 +58,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<CompanySettings> CompanySettings => Set<CompanySettings>();
     public DbSet<DocumentSequence> DocumentSequences => Set<DocumentSequence>();
 
+    public DbSet<EwayBill> EwayBills => Set<EwayBill>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -200,7 +202,11 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<Project>().HasIndex(p => p.Code).IsUnique();
 
+        builder.Entity<EwayBill>()
+       .HasOne(e => e.Invoice).WithMany()
+       .HasForeignKey(e => e.InvoiceId).OnDelete(DeleteBehavior.Cascade);
 
+        builder.Entity<EwayBill>().HasIndex(e => e.InvoiceId).IsUnique();
 
         // Unique business keys
         builder.Entity<Product>().HasIndex(p => p.Sku).IsUnique();

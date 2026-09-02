@@ -74,6 +74,10 @@
               "target": "Package",
               "version": "[8.0.10, )"
             },
+            "QRCoder": {
+              "target": "Package",
+              "version": "[1.6.0, )"
+            },
             "QuestPDF": {
               "target": "Package",
               "version": "[2024.10.3, )"
