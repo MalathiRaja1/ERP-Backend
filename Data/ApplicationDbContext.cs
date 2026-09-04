@@ -60,6 +60,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
     public DbSet<EwayBill> EwayBills => Set<EwayBill>();
 
+    public DbSet<Campaign> Campaigns => Set<Campaign>();
+    public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<LeadActivity> LeadActivities => Set<LeadActivity>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -97,6 +101,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<Invoice>().Property(i => i.SgstAmount).HasPrecision(18, 2);
         builder.Entity<Invoice>().Property(i => i.IgstAmount).HasPrecision(18, 2);
         builder.Entity<Customer>().Property(c => c.CreditLimit).HasPrecision(18, 2);
+
+        builder.Entity<Campaign>().Property(c => c.Budget).HasPrecision(18, 2);
+        builder.Entity<Campaign>().Property(c => c.ActualSpend).HasPrecision(18, 2);
+        builder.Entity<Lead>().Property(l => l.EstimatedValue).HasPrecision(18, 2);
 
         builder.Entity<DocumentSequence>().HasIndex(s => new { s.DocumentType, s.FinancialYear }).IsUnique();
 
@@ -199,6 +207,23 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<SalesOrder>()
             .HasOne(o => o.Project).WithMany()
             .HasForeignKey(o => o.ProjectId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<Lead>()
+           .HasOne(l => l.Campaign).WithMany(c => c.Leads)
+           .HasForeignKey(l => l.CampaignId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<Lead>()
+            .HasOne(l => l.AssignedToEmployee).WithMany()
+            .HasForeignKey(l => l.AssignedToEmployeeId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<Lead>()
+            .HasOne(l => l.ConvertedCustomer).WithMany()
+            .HasForeignKey(l => l.ConvertedCustomerId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<LeadActivity>()
+            .HasOne(a => a.Lead).WithMany(l => l.Activities)
+            .HasForeignKey(a => a.LeadId).OnDelete(DeleteBehavior.Cascade);
+
 
         builder.Entity<Project>().HasIndex(p => p.Code).IsUnique();
 
