@@ -5,8 +5,8 @@ namespace ERP.Api.DTOs.Inventory;
 public record CategoryDto(int Id, string Name, string? Description);
 public record CreateCategoryDto(string Name, string? Description);
 
-public record SupplierDto(int Id, string Name, string? ContactEmail, string? Phone, string? Address);
-public record CreateSupplierDto(string Name, string? ContactEmail, string? Phone, string? Address);
+public record SupplierDto(int Id, string Name, string? ContactEmail, string? Phone, string? Address, string? Gstin, string? State);
+public record CreateSupplierDto(string Name, string? ContactEmail, string? Phone, string? Address, string? Gstin, string? State);
 
 public record WarehouseDto(int Id, string Name, string? Location);
 public record CreateWarehouseDto(string Name, string? Location);

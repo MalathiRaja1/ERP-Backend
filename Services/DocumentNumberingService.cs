@@ -30,8 +30,11 @@ public class DocumentNumberingService : IDocumentNumberingService
         DocumentType.Quotation => "QT",
         DocumentType.SalesOrder => "SO",
         DocumentType.Invoice => "INV",
+        DocumentType.PurchaseOrder => "PO",
+        DocumentType.SupplierBill => "BILL",
         _ => "DOC"
     };
+
 
     public async Task<string> GetNextNumberAsync(DocumentType type)
     {

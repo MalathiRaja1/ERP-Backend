@@ -5,8 +5,6 @@ using Microsoft.EntityFrameworkCore;
 namespace ERP.Api.Services;
 
 // Standard chart-of-accounts codes the system posts against automatically.
-// These accounts must exist (create them once via POST /api/accounts, or the seed-standard endpoint)
-// before invoices/payments/payroll can post.
 public static class StandardAccounts
 {
     public const string AccountsReceivable = "1100";
@@ -14,12 +12,12 @@ public static class StandardAccounts
     public const string Bank = "1010";
     public const string SalesRevenue = "4000";
     public const string SalaryExpense = "5000";
+    public const string AccountsPayable = "2000";
+    public const string PurchaseExpense = "5100";
 }
 
 public interface ILedgerService
 {
-    // Posts a balanced double-entry pair: debits `debitCode`, credits `creditCode`, both for `amount`.
-    // Throws InvalidOperationException (caught by controllers and surfaced as a 400) if either account is missing.
     Task PostEntryAsync(string debitCode, string creditCode, decimal amount, string description, string referenceType, int referenceId);
 }
 

@@ -16,7 +16,9 @@ public enum DocumentType
 {
     Quotation,
     SalesOrder,
-    Invoice
+    Invoice,
+    PurchaseOrder,
+    SupplierBill
 }
 
 // Tracks the last sequential number issued per document type per Indian financial year (Apr–Mar),

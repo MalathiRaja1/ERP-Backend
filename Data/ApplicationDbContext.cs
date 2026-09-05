@@ -64,6 +64,11 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Lead> Leads => Set<Lead>();
     public DbSet<LeadActivity> LeadActivities => Set<LeadActivity>();
 
+    public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<PurchaseOrderItem> PurchaseOrderItems => Set<PurchaseOrderItem>();
+    public DbSet<SupplierBill> SupplierBills => Set<SupplierBill>();
+    public DbSet<SupplierPayment> SupplierPayments => Set<SupplierPayment>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -105,6 +110,19 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<Campaign>().Property(c => c.Budget).HasPrecision(18, 2);
         builder.Entity<Campaign>().Property(c => c.ActualSpend).HasPrecision(18, 2);
         builder.Entity<Lead>().Property(l => l.EstimatedValue).HasPrecision(18, 2);
+
+        builder.Entity<PurchaseOrderItem>().Property(i => i.TaxRatePercent).HasPrecision(5, 2);
+        builder.Entity<PurchaseOrder>().Property(o => o.Subtotal).HasPrecision(18, 2);
+        builder.Entity<PurchaseOrder>().Property(o => o.CgstAmount).HasPrecision(18, 2);
+        builder.Entity<PurchaseOrder>().Property(o => o.SgstAmount).HasPrecision(18, 2);
+        builder.Entity<PurchaseOrder>().Property(o => o.IgstAmount).HasPrecision(18, 2);
+        builder.Entity<PurchaseOrder>().Property(o => o.TotalAmount).HasPrecision(18, 2);
+        builder.Entity<SupplierBill>().Property(b => b.Subtotal).HasPrecision(18, 2);
+        builder.Entity<SupplierBill>().Property(b => b.CgstAmount).HasPrecision(18, 2);
+        builder.Entity<SupplierBill>().Property(b => b.SgstAmount).HasPrecision(18, 2);
+        builder.Entity<SupplierBill>().Property(b => b.IgstAmount).HasPrecision(18, 2);
+        builder.Entity<SupplierBill>().Property(b => b.TotalAmount).HasPrecision(18, 2);
+        builder.Entity<SupplierPayment>().Property(p => p.Amount).HasPrecision(18, 2);
 
         builder.Entity<DocumentSequence>().HasIndex(s => new { s.DocumentType, s.FinancialYear }).IsUnique();
 
@@ -230,6 +248,31 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<EwayBill>()
        .HasOne(e => e.Invoice).WithMany()
        .HasForeignKey(e => e.InvoiceId).OnDelete(DeleteBehavior.Cascade);
+
+        builder.Entity<PurchaseOrder>()
+          .HasOne(po => po.Supplier).WithMany()
+          .HasForeignKey(po => po.SupplierId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<PurchaseOrderItem>()
+            .HasOne(i => i.PurchaseOrder).WithMany(po => po.Items)
+            .HasForeignKey(i => i.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+
+        builder.Entity<PurchaseOrderItem>()
+            .HasOne(i => i.Product).WithMany()
+            .HasForeignKey(i => i.ProductId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<SupplierBill>()
+            .HasOne(b => b.PurchaseOrder).WithOne(po => po.Bill)
+            .HasForeignKey<SupplierBill>(b => b.PurchaseOrderId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<SupplierPayment>()
+            .HasOne(p => p.SupplierBill).WithMany(b => b.Payments)
+            .HasForeignKey(p => p.SupplierBillId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<PurchaseOrder>().HasIndex(po => po.PoNumber).IsUnique();
+        builder.Entity<SupplierBill>().HasIndex(b => b.BillNumber).IsUnique();
+
+
 
         builder.Entity<EwayBill>().HasIndex(e => e.InvoiceId).IsUnique();
 

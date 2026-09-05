@@ -49,13 +49,16 @@ public class AccountsController : ControllerBase
     public async Task<IActionResult> SeedStandard()
     {
         var standard = new (string Code, string Name, AccountType Type)[]
-        {
+       {
             ("1000", "Cash", AccountType.Asset),
             ("1010", "Bank", AccountType.Asset),
             ("1100", "Accounts Receivable", AccountType.Asset),
             ("4000", "Sales Revenue", AccountType.Revenue),
-            ("5000", "Salary Expense", AccountType.Expense)
-        };
+            ("5000", "Salary Expense", AccountType.Expense),
+            ("2000", "Accounts Payable", AccountType.Liability),
+            ("5100", "Purchase Expense", AccountType.Expense)
+       };
+
 
         var created = new List<string>();
         foreach (var (code, name, type) in standard)

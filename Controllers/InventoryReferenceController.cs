@@ -66,7 +66,7 @@ public class SuppliersController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<List<SupplierDto>>> GetAll() =>
         await _db.Suppliers
-            .Select(s => new SupplierDto(s.Id, s.Name, s.ContactEmail, s.Phone, s.Address))
+            .Select(s => new SupplierDto(s.Id, s.Name, s.ContactEmail, s.Phone, s.Address, s.Gstin, s.State))
             .ToListAsync();
 
     [HttpPost]
@@ -75,12 +75,16 @@ public class SuppliersController : ControllerBase
     {
         var supplier = new Supplier
         {
-            Name = dto.Name, ContactEmail = dto.ContactEmail,
-            Phone = dto.Phone, Address = dto.Address
+            Name = dto.Name,
+            ContactEmail = dto.ContactEmail,
+            Phone = dto.Phone,
+            Address = dto.Address,
+            Gstin = dto.Gstin,
+            State = dto.State
         };
         _db.Suppliers.Add(supplier);
         await _db.SaveChangesAsync();
-        return Ok(new SupplierDto(supplier.Id, supplier.Name, supplier.ContactEmail, supplier.Phone, supplier.Address));
+        return Ok(new SupplierDto(supplier.Id, supplier.Name, supplier.ContactEmail, supplier.Phone, supplier.Address, supplier.Gstin, supplier.State));
     }
 
     [HttpPut("{id}")]
@@ -89,10 +93,14 @@ public class SuppliersController : ControllerBase
     {
         var supplier = await _db.Suppliers.FindAsync(id);
         if (supplier is null) return NotFound();
+
         supplier.Name = dto.Name;
         supplier.ContactEmail = dto.ContactEmail;
         supplier.Phone = dto.Phone;
         supplier.Address = dto.Address;
+        supplier.Gstin = dto.Gstin;
+        supplier.State = dto.State;
+
         await _db.SaveChangesAsync();
         return NoContent();
     }
